@@ -1,0 +1,5 @@
+account_id,lob,latitude,longitude,tiv,occupancy,construction,deductible,limit,insured_value,cargo_type
+PROP-001,Property,28.6139,77.209,2500000.0,Office,Concrete,25000,2000000,,
+PROP-002,Property,19.076,72.8777,5000000.0,Warehouse,Steel,50000,4000000,,
+MAR-001,Marine,18.9388,72.8354,,,,10000,1000000,1200000.0,Electronics
+MAR-002,Marine,13.0827,80.2707,,,,5000,750000,800000.0,Machinery

@@ -1,5 +1,6 @@
-import numpy as np
+
 import io
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -11,26 +12,32 @@ st.set_page_config(
 )
 
 st.title("🌍 T-Risk Analytics Platform")
-st.caption("CAT Risk Analytics • Version 0.2 • Property & Marine")
+st.caption("CAT Risk Analytics | Version 0.3 | Property & Marine")
 
 st.warning(
-    "Prototype boundary: This platform provides exposure analytics and "
-    "user-defined scenario calculations. It does not contain calibrated "
-    "hazard footprints, event catalogues or validated vulnerability functions. "
+    "Learning prototype: Scenario losses use user-defined loss rates. "
+    "This platform does not contain calibrated hazard footprints, "
+    "event catalogues or validated vulnerability functions. "
     "Outputs are not suitable for underwriting."
 )
 
-# --------------------------------------------------
-# SIDEBAR
-# --------------------------------------------------
+# ==================================================
+# 1. SIDEBAR
+# ==================================================
 
 with st.sidebar:
     st.header("Scenario assumptions")
 
     peril = st.selectbox(
         "Scenario peril",
-        ["Earthquake", "Flood", "Windstorm",
-         "Cyclone", "Marine accumulation", "Other"]
+        [
+            "Earthquake",
+            "Flood",
+            "Windstorm",
+            "Cyclone",
+            "Marine accumulation",
+            "Other"
+        ]
     )
 
     rate_pct = st.slider(
@@ -55,9 +62,9 @@ with st.sidebar:
         step=10000.0
     )
 
-# --------------------------------------------------
-# SAMPLE DATA
-# --------------------------------------------------
+# ==================================================
+# 2. SAMPLE DATA
+# ==================================================
 
 sample = pd.DataFrame([
     {
@@ -115,28 +122,30 @@ sample = pd.DataFrame([
     }
 ])
 
-# --------------------------------------------------
-# DATA UPLOAD
-# --------------------------------------------------
+# ==================================================
+# 3. EXPOSURE UPLOAD
+# ==================================================
 
-st.subheader("1. Upload exposure portfolio")
+st.subheader("1. Upload Exposure Portfolio")
 
 uploaded = st.file_uploader(
-    "Upload CSV or Excel file",
+    "Upload CSV or Excel exposure file",
     type=["csv", "xlsx"]
 )
 
 if uploaded is None:
     st.info("Using illustrative sample exposure data.")
     df = sample.copy()
+
 else:
     try:
         if uploaded.name.lower().endswith(".csv"):
             df = pd.read_csv(uploaded)
         else:
             df = pd.read_excel(uploaded)
+
     except Exception as e:
-        st.error(f"Unable to read file: {e}")
+        st.error(f"File reading error: {e}")
         st.stop()
 
 df.columns = [
@@ -156,22 +165,32 @@ if "account_id" not in df.columns:
 if "lob" not in df.columns:
     df["lob"] = "Unspecified"
 
-# Ensure optional fields exist
+# Optional columns
+
 optional_columns = [
-    "tiv", "insured_value", "occupancy",
-    "construction", "cargo_type",
-    "latitude", "longitude"
+    "tiv",
+    "insured_value",
+    "occupancy",
+    "construction",
+    "cargo_type",
+    "latitude",
+    "longitude",
+    "deductible",
+    "limit"
 ]
 
 for col in optional_columns:
     if col not in df.columns:
         df[col] = pd.NA
 
-# --------------------------------------------------
-# EXPOSURE STANDARDISATION
-# --------------------------------------------------
+# ==================================================
+# 4. DATA STANDARDISATION
+# ==================================================
 
-df["tiv"] = pd.to_numeric(df["tiv"], errors="coerce")
+df["tiv"] = pd.to_numeric(
+    df["tiv"], errors="coerce"
+)
+
 df["insured_value"] = pd.to_numeric(
     df["insured_value"], errors="coerce"
 )
@@ -180,30 +199,28 @@ df["exposure_value"] = df["tiv"].fillna(
     df["insured_value"]
 )
 
-df["lob"] = df["lob"].fillna("Unspecified").astype(str)
+df["lob"] = (
+    df["lob"]
+    .fillna("Unspecified")
+    .astype(str)
+)
 
 for col, default in [
     ("deductible", default_deductible),
     ("limit", default_limit)
 ]:
-    if col not in df.columns:
-        df[col] = default
-
     df[col] = pd.to_numeric(
         df[col], errors="coerce"
     ).fillna(default)
 
-df["latitude"] = pd.to_numeric(
-    df["latitude"], errors="coerce"
-)
+for col in ["latitude", "longitude"]:
+    df[col] = pd.to_numeric(
+        df[col], errors="coerce"
+    )
 
-df["longitude"] = pd.to_numeric(
-    df["longitude"], errors="coerce"
-)
-
-# --------------------------------------------------
-# DATA VALIDATION
-# --------------------------------------------------
+# ==================================================
+# 5. DATA VALIDATION
+# ==================================================
 
 df["validation_status"] = "OK"
 
@@ -230,23 +247,36 @@ df.loc[
     "validation_status"
 ] = "Check coordinates"
 
-# --------------------------------------------------
-# EXPOSURE PORTFOLIO
-# --------------------------------------------------
+# A coordinate pair must be complete.
 
-st.subheader("2. Exposure portfolio")
+incomplete_geo = (
+    df["latitude"].isna()
+    != df["longitude"].isna()
+)
+
+df.loc[
+    incomplete_geo
+    & (df["validation_status"] == "OK"),
+    "validation_status"
+] = "Incomplete coordinates"
+
+# ==================================================
+# 6. EXPOSURE PORTFOLIO
+# ==================================================
+
+st.subheader("2. Exposure Portfolio")
 
 valid = df[
     df["exposure_value"].notna()
     & (df["exposure_value"] >= 0)
 ].copy()
 
-property_mask = (
-    valid["lob"].str.lower().str.contains("property", na=False)
+property_mask = valid["lob"].str.lower().str.contains(
+    "property", na=False
 )
 
-marine_mask = (
-    valid["lob"].str.lower().str.contains("marine", na=False)
+marine_mask = valid["lob"].str.lower().str.contains(
+    "marine", na=False
 )
 
 property_tiv = valid.loc[
@@ -263,7 +293,6 @@ average_exposure = (
     total_exposure / len(valid) if len(valid) else 0
 )
 
-# KPI dashboard
 c1, c2, c3, c4 = st.columns(4)
 
 c1.metric("Total Portfolio Exposure", f"{total_exposure:,.0f}")
@@ -278,13 +307,20 @@ c6.metric("Property Records", f"{property_mask.sum():,}")
 c7.metric("Marine Records", f"{marine_mask.sum():,}")
 
 st.caption(
-    "All amounts use the currency supplied in the uploaded file. "
+    "Amounts use the currency supplied in the uploaded file. "
     "No currency conversion is performed."
 )
 
-# --------------------------------------------------
-# LINE OF BUSINESS ANALYSIS
-# --------------------------------------------------
+with st.expander("View uploaded exposure records"):
+    st.dataframe(
+        df,
+        use_container_width=True,
+        hide_index=True
+    )
+
+# ==================================================
+# 7. LINE OF BUSINESS ANALYSIS
+# ==================================================
 
 st.subheader("3. Line of Business Analysis")
 
@@ -328,9 +364,9 @@ st.dataframe(
     hide_index=True
 )
 
-# --------------------------------------------------
-# OCCUPANCY ANALYSIS
-# --------------------------------------------------
+# ==================================================
+# 8. OCCUPANCY ANALYSIS
+# ==================================================
 
 st.subheader("4. Occupancy Analysis")
 
@@ -358,9 +394,9 @@ fig_occ = px.bar(
 
 st.plotly_chart(fig_occ, use_container_width=True)
 
-# --------------------------------------------------
-# CONSTRUCTION ANALYSIS
-# --------------------------------------------------
+# ==================================================
+# 9. CONSTRUCTION ANALYSIS
+# ==================================================
 
 st.subheader("5. Construction Analysis")
 
@@ -386,14 +422,11 @@ fig_construction = px.bar(
     text_auto=".2s"
 )
 
-st.plotly_chart(
-    fig_construction,
-    use_container_width=True
-)
+st.plotly_chart(fig_construction, use_container_width=True)
 
-# --------------------------------------------------
-# TOP 10 ACCOUNTS
-# --------------------------------------------------
+# ==================================================
+# 10. TOP 10 ACCOUNTS
+# ==================================================
 
 st.subheader("6. Top 10 Accounts by Exposure")
 
@@ -421,17 +454,11 @@ st.dataframe(
     hide_index=True
 )
 
-# --------------------------------------------------
-# GEOGRAPHIC ACCUMULATION
-# --------------------------------------------------
+# ==================================================
+# 11. GEOGRAPHIC EXPOSURE ANALYSIS
+# ==================================================
 
-st.subheader("7. 
-# --------------------------------------------------
-# 7. GEOGRAPHIC ACCUMULATION - VERSION 0.3
-# --------------------------------------------------
-
-st.subheader("7. Geographic Accumulation Analysis")
-st.caption("Version 0.3 | Distance-based exposure concentration")
+st.subheader("7. Geographic Exposure Analysis")
 
 geo = valid.dropna(
     subset=["latitude", "longitude"]
@@ -442,7 +469,50 @@ geo = geo[
     & geo["longitude"].between(-180, 180)
 ].copy()
 
-if len(geo) >= 1:
+if len(geo) > 0:
+
+    fig_map = px.scatter_geo(
+        geo,
+        lat="latitude",
+        lon="longitude",
+        color="lob",
+        size="exposure_value",
+        hover_name="account_id",
+        hover_data={
+            "exposure_value": ":,.0f",
+            "latitude": False,
+            "longitude": False
+        },
+        projection="natural earth",
+        title="Geographic Exposure Distribution"
+    )
+
+    fig_map.update_layout(
+        height=480,
+        margin=dict(l=0, r=0, t=45, b=0)
+    )
+
+    st.plotly_chart(
+        fig_map,
+        use_container_width=True
+    )
+
+else:
+    st.info(
+        "Valid latitude and longitude are required for mapping."
+    )
+
+# ==================================================
+# 12. DISTANCE-BASED ACCUMULATION ENGINE
+# ==================================================
+
+st.subheader("8. Geographic Accumulation Engine")
+
+st.caption(
+    "Version 0.3 | Haversine distance-based exposure screening"
+)
+
+if len(geo) > 0:
 
     radius_km = st.selectbox(
         "Select accumulation radius",
@@ -452,30 +522,33 @@ if len(geo) >= 1:
     )
 
     st.info(
-        "Each account is treated as a reference location. "
-        "The engine calculates the total exposure of all accounts "
-        "within the selected radius."
+        "Each geocoded account acts as a reference point. "
+        "The engine calculates the exposure of all accounts "
+        "within the selected distance."
     )
 
     if len(geo) > 2000:
+
         st.warning(
-            "For this prototype, distance analysis is limited "
-            "to 2,000 geocoded records. Please reduce the dataset."
+            "This prototype supports up to 2,000 geocoded "
+            "records for distance analysis. Reduce your dataset."
         )
+
     else:
 
         earth_radius_km = 6371.0
 
         latitudes = np.radians(
-            geo["latitude"].to_numpy()
+            geo["latitude"].to_numpy(dtype=float)
         )
+
         longitudes = np.radians(
-            geo["longitude"].to_numpy()
+            geo["longitude"].to_numpy(dtype=float)
         )
 
         exposure_values = geo[
             "exposure_value"
-        ].to_numpy()
+        ].to_numpy(dtype=float)
 
         cluster_results = []
 
@@ -504,11 +577,19 @@ if len(geo) >= 1:
             nearby = distance <= radius_km
 
             cluster_results.append({
-                "Reference Account": geo.iloc[i]["account_id"],
-                "Latitude": geo.iloc[i]["latitude"],
-                "Longitude": geo.iloc[i]["longitude"],
+                "Reference Account": str(
+                    geo.iloc[i]["account_id"]
+                ),
+                "Latitude": float(
+                    geo.iloc[i]["latitude"]
+                ),
+                "Longitude": float(
+                    geo.iloc[i]["longitude"]
+                ),
                 "Radius (km)": radius_km,
-                "Accounts Within Radius": int(nearby.sum()),
+                "Accounts Within Radius": int(
+                    nearby.sum()
+                ),
                 "Accumulated Exposure": float(
                     exposure_values[nearby].sum()
                 )
@@ -521,8 +602,6 @@ if len(geo) >= 1:
             ascending=False
         ).reset_index(drop=True)
 
-        # KPI SUMMARY
-
         highest_cluster = accumulation.iloc[0]
 
         m1, m2, m3 = st.columns(3)
@@ -533,16 +612,14 @@ if len(geo) >= 1:
         )
 
         m2.metric(
-            "Accounts in Highest Cluster",
+            "Accounts Within Cluster",
             int(highest_cluster["Accounts Within Radius"])
         )
 
         m3.metric(
-            "Analysis Radius",
+            "Selected Radius",
             f"{radius_km} km"
         )
-
-        # TOP CLUSTERS
 
         st.markdown("#### Highest Exposure Clusters")
 
@@ -551,8 +628,6 @@ if len(geo) >= 1:
             use_container_width=True,
             hide_index=True
         )
-
-        # CLUSTER CHART
 
         fig_cluster = px.bar(
             accumulation.head(10),
@@ -567,14 +642,12 @@ if len(geo) >= 1:
             use_container_width=True
         )
 
-        # DOWNLOAD
-
         accumulation_csv = accumulation.to_csv(
             index=False
         ).encode("utf-8")
 
         st.download_button(
-            "Download Accumulation Report",
+            "Download Geographic Accumulation Report",
             accumulation_csv,
             "geographic_accumulation_report.csv",
             "text/csv"
@@ -582,82 +655,23 @@ if len(geo) >= 1:
 
         st.caption(
             "Method: Haversine great-circle distance. "
-            "Clusters overlap because each account is used as a "
-            "reference point. Do not add cluster totals together. "
-            "This is an exposure concentration screening tool, "
-            "not a catastrophe event footprint or correlated-loss model."
+            "Clusters can overlap because every account acts "
+            "as a reference point. Do not sum cluster totals. "
+            "This is an exposure concentration screening metric, "
+            "not a hazard footprint or correlated-loss model."
         )
 
 else:
+
     st.info(
-        "Valid latitude and longitude are required "
-        "for geographic accumulation analysis."
-    )
-")
-
-geo = valid.dropna(
-    subset=["latitude", "longitude"]
-).copy()
-
-if len(geo):
-
-    geo["latitude_band"] = geo["latitude"].round(2)
-    geo["longitude_band"] = geo["longitude"].round(2)
-
-    geo_summary = (
-        geo.groupby(
-            ["latitude_band", "longitude_band"]
-        )
-        .agg(
-            Total_Exposure=("exposure_value", "sum"),
-            Record_Count=("account_id", "count")
-        )
-        .reset_index()
+        "Upload valid latitude and longitude to run accumulation analysis."
     )
 
-    fig_map = px.scatter_geo(
-        geo,
-        lat="latitude",
-        lon="longitude",
-        color="lob",
-        size="exposure_value",
-        hover_name="account_id",
-        hover_data={
-            "exposure_value": ":,.0f",
-            "latitude": False,
-            "longitude": False
-        },
-        projection="natural earth",
-        title="Geographic Exposure Distribution"
-    )
+# ==================================================
+# 13. DATA QUALITY
+# ==================================================
 
-    fig_map.update_layout(
-        height=480,
-        margin=dict(l=0, r=0, t=45, b=0)
-    )
-
-    st.plotly_chart(fig_map, use_container_width=True)
-
-    st.write("Coordinate-band accumulation summary")
-
-    st.dataframe(
-        geo_summary.sort_values(
-            "Total_Exposure", ascending=False
-        ),
-        use_container_width=True,
-        hide_index=True
-    )
-
-else:
-    st.info(
-        "Valid latitude and longitude are required for geographic analysis."
-    )
-
-# --------------------------------------------------
-# DATA QUALITY
-# --------------------------------------------------
-
-st.subheader("8. Exposure Data Quality")
+st.subheader("9. Exposure Data Quality")
 
 issues = df[
     df["validation_status"] != "OK"
@@ -665,10 +679,18 @@ issues = df[
 
 q1, q2 = st.columns(2)
 
-q1.metric("Records Requiring Review", len(issues))
-q2.metric("Records Passing Basic Checks", len(df) - len(issues))
+q1.metric(
+    "Records Requiring Review",
+    len(issues)
+)
+
+q2.metric(
+    "Records Passing Basic Checks",
+    len(df) - len(issues)
+)
 
 if len(issues):
+
     st.warning("Review the following records.")
 
     st.dataframe(
@@ -676,14 +698,16 @@ if len(issues):
         use_container_width=True,
         hide_index=True
     )
+
 else:
+
     st.success("All records passed the basic checks.")
 
-# --------------------------------------------------
-# SCENARIO LOSS CALCULATION
-# --------------------------------------------------
+# ==================================================
+# 14. SCENARIO LOSS CALCULATION
+# ==================================================
 
-st.subheader("9. Illustrative Scenario Loss Calculation")
+st.subheader("10. Illustrative Scenario Loss Calculation")
 
 valid["ground_up_loss"] = (
     valid["exposure_value"] * rate_pct / 100
@@ -695,7 +719,8 @@ valid["loss_after_deductible"] = (
 
 valid["gross_loss"] = valid.apply(
     lambda r: min(
-        r["loss_after_deductible"], r["limit"]
+        r["loss_after_deductible"],
+        r["limit"]
     ) if r["limit"] > 0
     else r["loss_after_deductible"],
     axis=1
@@ -715,33 +740,45 @@ b.metric(
     f"{valid['gross_loss'].sum():,.0f}"
 )
 
-c.metric("Assumed Loss Rate", f"{rate_pct:.1f}%")
+c.metric(
+    "Assumed Loss Rate",
+    f"{rate_pct:.1f}%"
+)
 
 st.dataframe(
     valid[
         [
-            "account_id", "lob", "exposure_value",
-            "ground_up_loss", "deductible",
-            "limit", "gross_loss"
+            "account_id",
+            "lob",
+            "exposure_value",
+            "ground_up_loss",
+            "deductible",
+            "limit",
+            "gross_loss"
         ]
     ],
     use_container_width=True,
     hide_index=True
 )
 
-# --------------------------------------------------
-# DOWNLOAD REPORTS
-# --------------------------------------------------
+# ==================================================
+# 15. DOWNLOAD REPORTS
+# ==================================================
 
-st.subheader("10. Download Reports")
+st.subheader("11. Download Reports")
 
-summary_csv = lob_summary.to_csv(index=False).encode("utf-8")
+summary_csv = lob_summary.to_csv(
+    index=False
+).encode("utf-8")
 
-scenario_csv = valid.to_csv(index=False).encode("utf-8")
+scenario_csv = valid.to_csv(
+    index=False
+).encode("utf-8")
 
 d1, d2 = st.columns(2)
 
 with d1:
+
     st.download_button(
         "Download Portfolio Summary",
         summary_csv,
@@ -750,6 +787,7 @@ with d1:
     )
 
 with d2:
+
     st.download_button(
         "Download Scenario Results",
         scenario_csv,
@@ -757,20 +795,21 @@ with d2:
         "text/csv"
     )
 
-# --------------------------------------------------
-# ROADMAP
-# --------------------------------------------------
+# ==================================================
+# 16. DEVELOPMENT ROADMAP
+# ==================================================
 
-st.subheader("11. Upcoming Development")
+st.subheader("12. Upcoming Development")
 
 st.markdown("""
-- Exposure accumulation by city and region
+- City and regional exposure accumulation
 - Property construction and occupancy risk segmentation
 - Marine cargo accumulation analysis
 - Hazard data integration
 - Vulnerability functions
 - AAL, OEP and AEP analytics
 - Reinsurance and financial modelling
+- Portfolio catastrophe risk reporting
 """)
 
 st.caption(

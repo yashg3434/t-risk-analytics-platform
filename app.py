@@ -425,7 +425,175 @@ st.dataframe(
 # GEOGRAPHIC ACCUMULATION
 # --------------------------------------------------
 
-st.subheader("7. Geographic Accumulation")
+st.subheader("7. 
+# --------------------------------------------------
+# 7. GEOGRAPHIC ACCUMULATION - VERSION 0.3
+# --------------------------------------------------
+
+st.subheader("7. Geographic Accumulation Analysis")
+st.caption("Version 0.3 | Distance-based exposure concentration")
+
+geo = valid.dropna(
+    subset=["latitude", "longitude"]
+).copy()
+
+geo = geo[
+    geo["latitude"].between(-90, 90)
+    & geo["longitude"].between(-180, 180)
+].copy()
+
+if len(geo) >= 1:
+
+    radius_km = st.selectbox(
+        "Select accumulation radius",
+        [5, 10, 25, 50],
+        index=1,
+        format_func=lambda x: f"{x} km"
+    )
+
+    st.info(
+        "Each account is treated as a reference location. "
+        "The engine calculates the total exposure of all accounts "
+        "within the selected radius."
+    )
+
+    if len(geo) > 2000:
+        st.warning(
+            "For this prototype, distance analysis is limited "
+            "to 2,000 geocoded records. Please reduce the dataset."
+        )
+    else:
+
+        earth_radius_km = 6371.0
+
+        latitudes = np.radians(
+            geo["latitude"].to_numpy()
+        )
+        longitudes = np.radians(
+            geo["longitude"].to_numpy()
+        )
+
+        exposure_values = geo[
+            "exposure_value"
+        ].to_numpy()
+
+        cluster_results = []
+
+        for i in range(len(geo)):
+
+            lat1 = latitudes[i]
+            lon1 = longitudes[i]
+
+            dlat = latitudes - lat1
+            dlon = longitudes - lon1
+
+            a = (
+                np.sin(dlat / 2) ** 2
+                + np.cos(lat1)
+                * np.cos(latitudes)
+                * np.sin(dlon / 2) ** 2
+            )
+
+            a = np.clip(a, 0, 1)
+
+            distance = (
+                2 * earth_radius_km
+                * np.arcsin(np.sqrt(a))
+            )
+
+            nearby = distance <= radius_km
+
+            cluster_results.append({
+                "Reference Account": geo.iloc[i]["account_id"],
+                "Latitude": geo.iloc[i]["latitude"],
+                "Longitude": geo.iloc[i]["longitude"],
+                "Radius (km)": radius_km,
+                "Accounts Within Radius": int(nearby.sum()),
+                "Accumulated Exposure": float(
+                    exposure_values[nearby].sum()
+                )
+            })
+
+        accumulation = pd.DataFrame(cluster_results)
+
+        accumulation = accumulation.sort_values(
+            "Accumulated Exposure",
+            ascending=False
+        ).reset_index(drop=True)
+
+        # KPI SUMMARY
+
+        highest_cluster = accumulation.iloc[0]
+
+        m1, m2, m3 = st.columns(3)
+
+        m1.metric(
+            "Highest Cluster Exposure",
+            f"{highest_cluster['Accumulated Exposure']:,.0f}"
+        )
+
+        m2.metric(
+            "Accounts in Highest Cluster",
+            int(highest_cluster["Accounts Within Radius"])
+        )
+
+        m3.metric(
+            "Analysis Radius",
+            f"{radius_km} km"
+        )
+
+        # TOP CLUSTERS
+
+        st.markdown("#### Highest Exposure Clusters")
+
+        st.dataframe(
+            accumulation.head(10),
+            use_container_width=True,
+            hide_index=True
+        )
+
+        # CLUSTER CHART
+
+        fig_cluster = px.bar(
+            accumulation.head(10),
+            x="Reference Account",
+            y="Accumulated Exposure",
+            title="Top 10 Geographic Accumulation Clusters",
+            text_auto=".2s"
+        )
+
+        st.plotly_chart(
+            fig_cluster,
+            use_container_width=True
+        )
+
+        # DOWNLOAD
+
+        accumulation_csv = accumulation.to_csv(
+            index=False
+        ).encode("utf-8")
+
+        st.download_button(
+            "Download Accumulation Report",
+            accumulation_csv,
+            "geographic_accumulation_report.csv",
+            "text/csv"
+        )
+
+        st.caption(
+            "Method: Haversine great-circle distance. "
+            "Clusters overlap because each account is used as a "
+            "reference point. Do not add cluster totals together. "
+            "This is an exposure concentration screening tool, "
+            "not a catastrophe event footprint or correlated-loss model."
+        )
+
+else:
+    st.info(
+        "Valid latitude and longitude are required "
+        "for geographic accumulation analysis."
+    )
+")
 
 geo = valid.dropna(
     subset=["latitude", "longitude"]
